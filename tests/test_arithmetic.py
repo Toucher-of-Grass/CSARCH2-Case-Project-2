@@ -5,6 +5,10 @@ from __future__ import (
 import struct
 import unittest
 
+from fractions import (
+    Fraction,
+)
+
 from fp32.arithmetic import (
     add_bits,
     compute,
@@ -20,6 +24,8 @@ from fp32.processor import (
     QUIET_BIT,
     SNAN_BITS,
     pack,
+    pow2,
+    to_fraction,
 )
 
 def bits_to_float64(bits: int) -> float:
@@ -181,6 +187,137 @@ class TestComputeAPI(unittest.TestCase):
             compute('sub', '1', '2', 'nearest')
         with self.assertRaises(ValueError):
             compute('add', '1', '2', 'unknown')
+
+class TestArithmeticEdgeCases(unittest.TestCase):
+    def test_subtraction_across_power_of_two_boundary(self) -> None:
+        one = 0x3F800000
+        neg_pow_m25 = 0xB3000000
+        neg_pow_m26 = 0xB2800000
+        neg_three_halves_m25 = 0xB3400000
+
+        self.assertEqual(add_bits(one, neg_pow_m25, 'nearest')[0], 0x3F800000)
+        self.assertEqual(add_bits(one, neg_pow_m25, 'up')[0], 0x3F800000)
+        self.assertEqual(add_bits(one, neg_pow_m25, 'chop')[0], 0x3F7FFFFF)
+        self.assertEqual(add_bits(one, neg_pow_m25, 'down')[0], 0x3F7FFFFF)
+
+        self.assertEqual(add_bits(one, neg_pow_m26, 'nearest')[0], 0x3F800000)
+        self.assertEqual(add_bits(one, neg_three_halves_m25, 'nearest')[0], 0x3F7FFFFF)
+
+    def test_sterbenz_exact_subtraction_all_modes(self) -> None:
+        pairs = (
+            (0x3FC00000, 0xBF800000),
+            (0x3F800001, 0xBF800000),
+            (0x00800000, 0x80400000),
+        )
+        for a, b in pairs:
+            expected_frac = to_fraction(a) + to_fraction(b)
+            self.assertIsNotNone(expected_frac)
+            for mode in MODES:
+                with self.subTest(a=hex(a), b=hex(b), mode=mode):
+                    bits, _ = add_bits(a, b, mode)
+                    self.assertEqual(to_fraction(bits), expected_frac)
+
+    def test_addition_carry_out_and_massive_exponent_gap(self) -> None:
+        just_below_two = 0x3FFFFFFF
+        pow_m24 = 0x33800000
+        self.assertEqual(add_bits(just_below_two, pow_m24, 'nearest')[0], 0x40000000)
+
+        min_sub = 0x00000001
+        self.assertEqual(add_bits(MAX_FINITE_BITS, min_sub, 'nearest')[0], MAX_FINITE_BITS)
+        self.assertEqual(add_bits(MAX_FINITE_BITS, min_sub, 'chop')[0], MAX_FINITE_BITS)
+        self.assertEqual(add_bits(MAX_FINITE_BITS, min_sub, 'down')[0], MAX_FINITE_BITS)
+        self.assertEqual(add_bits(MAX_FINITE_BITS, min_sub, 'up')[0], INF_BITS)
+
+        for zero in (0x00000000, 0x80000000):
+            for mode in MODES:
+                with self.subTest(zero=hex(zero), mode=mode):
+                    self.assertEqual(add_bits(zero, MAX_FINITE_BITS, mode)[0], MAX_FINITE_BITS)
+
+    def test_commutativity_all_modes(self) -> None:
+        pairs = (
+            (0x3DCCCCCD, 0x3E4CCCCD),
+            (0x00000001, 0x00800000),
+            (0x80000000, 0x00000000),
+            (0xC2ED4000, 0x41200000),
+        )
+        for a, b in pairs:
+            for mode in MODES:
+                with self.subTest(a=hex(a), b=hex(b), mode=mode):
+                    self.assertEqual(add_bits(a, b, mode)[0], add_bits(b, a, mode)[0])
+                    self.assertEqual(mul_bits(a, b, mode)[0], mul_bits(b, a, mode)[0])
+
+    def test_multiplication_subnormal_ties_and_boundaries(self) -> None:
+        half = 0x3F000000
+        two = 0x40000000
+
+        self.assertEqual(mul_bits(0x00400000, two, 'nearest')[0], 0x00800000)
+
+        even_tie_bits = 0x00800001
+        self.assertEqual(mul_bits(even_tie_bits, half, 'nearest')[0], 0x00400000)
+        self.assertEqual(mul_bits(even_tie_bits, half, 'up')[0], 0x00400001)
+        self.assertEqual(mul_bits(even_tie_bits, half, 'chop')[0], 0x00400000)
+        self.assertEqual(mul_bits(even_tie_bits, half, 'down')[0], 0x00400000)
+
+        odd_tie_bits = 0x00800003
+        self.assertEqual(mul_bits(odd_tie_bits, half, 'nearest')[0], 0x00400002)
+
+        self.assertEqual(mul_bits(0x3F800001, pack(0, 254, 0), 'nearest')[0], 0x7F000001)
+        self.assertEqual(mul_bits(0x3F800000, MAX_FINITE_BITS, 'nearest')[0], MAX_FINITE_BITS)
+
+    def test_parse_operand_and_compute_directed_mode(self) -> None:
+        self.assertEqual(parse_operand('  0x00000000  ', 'A').bits, 0x00000000)
+
+        for bad, label in (('-0x3F800000', 'A'), ('0x3F80_0000', 'B')):
+            with self.subTest(bad=bad, label=label):
+                with self.assertRaises(ValueError) as ctx:
+                    parse_operand(bad, label)
+                self.assertIn(f'Operand {label}:', str(ctx.exception))
+
+        chop_res = compute('add', '0.1', '0.2', 'chop')
+        self.assertEqual(chop_res.result.bits, 0x3E999999)
+        self.assertEqual(
+            to_fraction(0x3DCCCCCD) + to_fraction(0x3E4CCCCD),
+            Fraction(40265319, 1) * pow2(-27),
+        )
+
+class TestArithmeticFaults(unittest.TestCase):
+    def test_add_bits_validates_mode_on_special_cases(self) -> None:
+        for a, b in (
+            (QNAN_BITS, 0x00000000),
+            (INF_BITS, 0x3F800000),
+            (0x00000000, 0x00000000),
+        ):
+            with self.subTest(a=hex(a), b=hex(b)):
+                with self.assertRaises(ValueError):
+                    add_bits(a, b, 'invalid')
+
+    def test_mul_bits_validates_mode_on_special_cases(self) -> None:
+        for a, b in (
+            (QNAN_BITS, 0x00000000),
+            (INF_BITS, 0x3F800000),
+            (0x00000000, 0x3F800000),
+        ):
+            with self.subTest(a=hex(a), b=hex(b)):
+                with self.assertRaises(ValueError):
+                    mul_bits(a, b, 'invalid')
+
+    def test_parse_operand_specials_do_not_claim_decimal_rounding(self) -> None:
+        for special in ('inf', 'nan', 'snan'):
+            with self.subTest(special=special):
+                parsed = parse_operand(special, 'A')
+                self.assertFalse(
+                    any('Decimal operands' in step for step in parsed.steps),
+                )
+
+    def test_compute_extreme_decimal_operands(self) -> None:
+        self.assertEqual(compute('add', '1e1000000', '1', 'nearest').result.bits, INF_BITS)
+        self.assertEqual(compute('add', '1e-1000000', '0', 'up').result.bits, 0x00000001)
+
+    def test_add_and_mul_reject_booleans(self) -> None:
+        with self.assertRaises(ValueError):
+            add_bits(True, False, 'nearest')
+        with self.assertRaises(ValueError):
+            mul_bits(True, False, 'nearest')
 
 if __name__ == '__main__':
     unittest.main()
