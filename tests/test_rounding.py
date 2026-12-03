@@ -116,16 +116,6 @@ class TestRoundNumber(unittest.TestCase):
         self.assertEqual(round_number('.5', 10, 1).kept_text, '0.5')
         self.assertEqual(round_number('12.', 10, 2).kept_text, '12.00')
 
-    def test_current_negative_remainder_and_chop_zero_behavior(self) -> None:
-        neg = round_number('-0.12', 10, 1)
-        self.assertEqual(neg.discarded_text, '2')
-        self.assertEqual(neg.remainder, '4/5')
-
-        chop_zero = round_number('-0.01', 10, 1)
-        rows = {row.method: row.result for row in chop_zero.rows}
-        self.assertEqual(chop_zero.kept_text, '-0.0')
-        self.assertEqual(rows['Chop (toward zero)'], '0.0')
-
     def test_decimal_oracle_cross_check(self) -> None:
         samples = (
             '0.000',
@@ -174,6 +164,7 @@ class TestRoundNumber(unittest.TestCase):
             with self.subTest(text=text[:10], base=base, n=n):
                 with self.assertRaises(ValueError):
                     round_number(text, base, n)  # type: ignore[arg-type]
+
 
 class TestRoundingEdgeCases(unittest.TestCase):
     def _row_map(self, text: str, base: int, n: int) -> dict[str, str]:
@@ -261,6 +252,7 @@ class TestRoundingEdgeCases(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     round_number(bad, 10, 1)
 
+
 class TestRoundingFaults(unittest.TestCase):
     def test_negative_remainder_matches_discarded_magnitude(self) -> None:
         dec_neg = round_number('-0.12', 10, 1)
@@ -292,6 +284,7 @@ class TestRoundingFaults(unittest.TestCase):
         res = round_number('007.25', 10, 1)
         rows = {row.method: row.result for row in res.rows}
         self.assertEqual(res.kept_text, rows['Chop (toward zero)'])
+
 
 if __name__ == '__main__':
     unittest.main()

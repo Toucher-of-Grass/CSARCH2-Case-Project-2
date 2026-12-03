@@ -39,24 +39,25 @@ class RoundingResult:
 
 
 # Format the integer k as k / base^n with exactly n digits after the point
-def format_scaled(k: int, n: int, base: int) -> str:
+def format_scaled(k: int, n: int, base: int, negative: bool = False) -> str:
     digits = str(abs(k)) if base == 10 else format(abs(k), 'b')
     if n > 0:
         digits = digits.zfill(n + 1)
         text = f'{digits[:-n]}.{digits[-n:]}'
     else:
         text = digits
-    return ('-' if k < 0 else '') + text
+    is_negative = k < 0 or (k == 0 and negative)
+    return ('-' if is_negative else '') + text
 
 
 # Round a positional number to n digits after the point using four method
 def round_number(text: str, base: int, n: int) -> RoundingResult:
-    if base not in (2, 10):
+    if isinstance(base, bool) or base not in (2, 10):
         raise ValueError('Base must be 10 (decimal) or 2 (binary).')
-    if not isinstance(n, int) or not 0 <= n <= MAX_DIGITS:
+    if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n <= MAX_DIGITS:
         raise ValueError(f'The number of digits kept must be an integer from 0 to {MAX_DIGITS}.')
     name = 'bit' if base == 2 else 'digit'
-    raw = text.strip().replace(' ', '')
+    raw = text.strip()
     match = _PATTERNS[base].fullmatch(raw)
     if not raw or not match:
         allowed = '0 and 1' if base == 2 else '0–9'
@@ -78,25 +79,29 @@ def round_number(text: str, base: int, n: int) -> RoundingResult:
     floor_k = math.floor(scaled)
     ceil_k = math.ceil(scaled)
     trunc_k = math.trunc(scaled)
-    rem = scaled - floor_k
+    rem = abs(scaled - trunc_k)
+    away_k = trunc_k - 1 if negative else trunc_k + 1
     half = Fraction(1, 2)
-    if rem > half:
-        nearest_k, why = floor_k + 1, f'remainder {short_fraction(rem)} > 1/2 -> move to the larger neighbour'
-    elif rem < half:
-        nearest_k, why = floor_k, f'remainder {short_fraction(rem)} < 1/2 -> move to the smaller neighbour'
-    else:
-        nearest_k = floor_k if floor_k % 2 == 0 else floor_k + 1
-        why = 'exact tie (remainder = 1/2) -> choose the neighbour whose last digit is even'
     if rem == 0:
-        nearest_k, why = floor_k, 'remainder is 0 -> exactly representable'
+        nearest_k, why = trunc_k, 'remainder is 0 -> exactly representable'
+    elif rem > half:
+        nearest_k = away_k
+        why = f'remainder {short_fraction(rem)} > 1/2 -> move to the larger-magnitude neighbour'
+    elif rem < half:
+        nearest_k = trunc_k
+        why = f'remainder {short_fraction(rem)} < 1/2 -> keep the truncated value'
+    else:
+        nearest_k = trunc_k if trunc_k % 2 == 0 else away_k
+        why = 'exact tie (remainder = 1/2) -> choose the neighbour whose last digit is even'
 
     kept_frac = (frac_digits + '0' * n)[:n]
     dropped = frac_digits[n:]
     prefix = '-' if negative else ''
-    kept_text = prefix + (int_digits or '0') + ('.' + kept_frac if n else '')
+    norm_int = int_digits.lstrip('0') or '0'
+    kept_text = prefix + norm_int + ('.' + kept_frac if n else '')
     shown = kept_text + (' | ' + dropped if dropped else '')
 
-    f = lambda k: format_scaled(k, n, base)  # noqa: E731
+    f = lambda k: format_scaled(k, n, base, negative)  # noqa: E731
     exact = rem == 0
     rows = [
         RoundingRow('Chop (toward zero)', f(trunc_k), 'drop the discarded part'),
