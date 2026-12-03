@@ -175,5 +175,123 @@ class TestRoundNumber(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     round_number(text, base, n)  # type: ignore[arg-type]
 
+class TestRoundingEdgeCases(unittest.TestCase):
+    def _row_map(self, text: str, base: int, n: int) -> dict[str, str]:
+        result = round_number(text, base, n)
+        return {row.method: row.result for row in result.rows}
+
+    def test_carry_propagation_across_200_places(self) -> None:
+        dec_input = '1.' + '9' * 250
+        dec_rows = self._row_map(dec_input, 10, MAX_DIGITS)
+        self.assertEqual(
+            dec_rows['Chop (toward zero)'],
+            '1.' + '9' * MAX_DIGITS,
+        )
+        self.assertEqual(
+            dec_rows['Round up (toward positive infinity)'],
+            '2.' + '0' * MAX_DIGITS,
+        )
+        self.assertEqual(
+            dec_rows['Round to nearest, ties to even'],
+            '2.' + '0' * MAX_DIGITS,
+        )
+
+        bin_input = '1.' + '1' * 250
+        bin_rows = self._row_map(bin_input, 2, MAX_DIGITS)
+        self.assertEqual(
+            bin_rows['Chop (toward zero)'],
+            '1.' + '1' * MAX_DIGITS,
+        )
+        self.assertEqual(
+            bin_rows['Round up (toward positive infinity)'],
+            '10.' + '0' * MAX_DIGITS,
+        )
+        self.assertEqual(
+            bin_rows['Round to nearest, ties to even'],
+            '10.' + '0' * MAX_DIGITS,
+        )
+
+    def test_binary_negative_ties_and_carry(self) -> None:
+        neg_odd_tie = self._row_map('-0.111', 2, 2)
+        self.assertEqual(neg_odd_tie['Chop (toward zero)'], '-0.11')
+        self.assertEqual(neg_odd_tie['Round up (toward positive infinity)'], '-0.11')
+        self.assertEqual(neg_odd_tie['Round down (toward negative infinity)'], '-1.00')
+        self.assertEqual(neg_odd_tie['Round to nearest, ties to even'], '-1.00')
+
+        neg_even_tie = self._row_map('-0.101', 2, 2)
+        self.assertEqual(neg_even_tie['Chop (toward zero)'], '-0.10')
+        self.assertEqual(neg_even_tie['Round up (toward positive infinity)'], '-0.10')
+        self.assertEqual(neg_even_tie['Round down (toward negative infinity)'], '-0.11')
+        self.assertEqual(neg_even_tie['Round to nearest, ties to even'], '-0.10')
+
+        carry_bin = self._row_map('11.11', 2, 1)
+        self.assertEqual(carry_bin['Chop (toward zero)'], '11.1')
+        self.assertEqual(carry_bin['Round up (toward positive infinity)'], '100.0')
+        self.assertEqual(carry_bin['Round to nearest, ties to even'], '100.0')
+
+    def test_zero_inputs_and_shorthand_binary(self) -> None:
+        for text, base, n, expected in (
+            ('0', 10, 0, '0'),
+            ('0.000', 10, 2, '0.00'),
+            ('0', 2, 3, '0.000'),
+        ):
+            with self.subTest(text=text, base=base, n=n):
+                res = round_number(text, base, n)
+                self.assertEqual(res.remainder, '0')
+                for row in res.rows:
+                    self.assertEqual(row.result, expected)
+
+        shorthand = round_number('.101', 2, 1)
+        self.assertEqual(shorthand.kept_text, '0.1')
+        self.assertEqual(shorthand.discarded_text, '01')
+        self.assertEqual(shorthand.remainder, '1/4')
+
+        plus_signed = self._row_map('+1.26', 10, 1)
+        self.assertEqual(plus_signed['Round to nearest, ties to even'], '1.3')
+
+    def test_input_length_and_invalid_tokens(self) -> None:
+        exactly_2000 = '0.' + '1' * 1999
+        self.assertEqual(round_number(exactly_2000, 10, 1).kept_text, '0.1')
+
+        with self.assertRaises(ValueError):
+            round_number('0.' + '1' * 2000, 10, 1)
+
+        for bad in ('+', '-', '     ', '1e2', '0.1\t2', '0.1_2'):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    round_number(bad, 10, 1)
+
+class TestRoundingFaults(unittest.TestCase):
+    def test_negative_remainder_matches_discarded_magnitude(self) -> None:
+        dec_neg = round_number('-0.12', 10, 1)
+        self.assertEqual(dec_neg.remainder, '1/5')
+
+        bin_neg = round_number('-0.101', 2, 1)
+        self.assertEqual(bin_neg.remainder, '1/4')
+
+    def test_negative_value_rounding_to_zero_preserves_minus_sign(self) -> None:
+        res = round_number('-0.01', 10, 1)
+        rows = {row.method: row.result for row in res.rows}
+        self.assertEqual(rows['Chop (toward zero)'], '-0.0')
+        self.assertEqual(rows['Round up (toward positive infinity)'], '-0.0')
+        self.assertEqual(rows['Round to nearest, ties to even'], '-0.0')
+
+    def test_rejects_boolean_n(self) -> None:
+        for flag in (False, True):
+            with self.subTest(flag=flag):
+                with self.assertRaises(ValueError):
+                    round_number('1.5', 10, flag)
+
+    def test_rejects_internal_spaces(self) -> None:
+        for spaced in ('1 . 2 3', '0. 1 0 1'):
+            with self.subTest(spaced=spaced):
+                with self.assertRaises(ValueError):
+                    round_number(spaced, 10, 1)
+
+    def test_leading_zeros_consistent_between_kept_and_result(self) -> None:
+        res = round_number('007.25', 10, 1)
+        rows = {row.method: row.result for row in res.rows}
+        self.assertEqual(res.kept_text, rows['Chop (toward zero)'])
+
 if __name__ == '__main__':
     unittest.main()
