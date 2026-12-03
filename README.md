@@ -46,6 +46,6 @@ and open in [`http://localhost:8080`](http://localhost:8080).
 Run the unit test suite from the project root directory (with your venv activated):
 
 ```bash
-python -m unittest discover -s tests -v
+python -m unittest discover -s tests
 ```
-> *(Remove `-v` for quick, non-verbose results (to not flood your terminal.)*
+> *(Add `-v` for verbose results (debugging.)*
