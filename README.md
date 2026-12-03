@@ -26,14 +26,12 @@ source venv/bin/activate
 .\venv\Scripts\activate
 ```
 
-### 2. Install dependencies
+### 2. Install dependencies:
 ```bash
 pip install -r requirements.txt
 ```
 
----
-
-## Run with
+### 3. Run with:
 
 ```bash
 python main.py
@@ -41,3 +39,13 @@ python main.py
 
 and open in [`http://localhost:8080`](http://localhost:8080).
 
+---
+
+## Running Tests
+
+Run the unit test suite from the project root directory (with your venv activated):
+
+```bash
+python -m unittest discover -s tests -v
+```
+> *(Remove `-v` for quick, non-verbose results (to not flood your terminal.)*
