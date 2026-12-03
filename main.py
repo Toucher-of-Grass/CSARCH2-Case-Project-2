@@ -1,3 +1,5 @@
+import os
+
 from nicegui import ui
 
 # separate views into 3 different tab for each requirement
@@ -28,4 +30,14 @@ def index():
 
 # Run application, local host by default
 if __name__ in {'__main__', '__mp_main__'}:
-    ui.run(title='Binary32 Floating-Point Machine', port=8080)
+    host = os.environ.get('HOST', '0.0.0.0')
+    port = int(os.environ.get('PORT', '8080'))
+    reload = os.environ.get('APP_RELOAD', 'false').lower() == 'true'
+    show = os.environ.get('APP_SHOW', 'false').lower() == 'true'
+    ui.run(
+        title='Binary32 Floating-Point Machine',
+        host=host,
+        port=port,
+        reload=reload,
+        show=show,
+    )
