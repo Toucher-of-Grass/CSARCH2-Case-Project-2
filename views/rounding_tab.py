@@ -6,6 +6,7 @@ from nicegui import ui
 from fp32.rounding import round_number
 from views.common import error, key_value_rows, steps_card
 
+# Quasar/NiceGUI table column definitions matching RoundingRow dataclass attributes.
 COLUMNS = [
     {'name': 'method', 'label': 'Method', 'field': 'method', 'align': 'left'},
     {'name': 'result', 'label': 'Result', 'field': 'result', 'align': 'left'},
@@ -14,6 +15,7 @@ COLUMNS = [
 
 
 def rounding_tab() -> None:
+    '''Build Tab 2 UI for positional rounding in decimal or binary.'''
     with ui.column().classes('w-full gap-4'):
         ui.label('Round a number to n digits (decimal) or n bits (binary) AFTER the point. '
                  'n counts only the digits to the right of the radix point.').classes('text-grey-8')
@@ -26,6 +28,7 @@ def rounding_tab() -> None:
         out = ui.column().classes('w-full gap-4')
 
         def run() -> None:
+            '''Validate inputs, run all four rounding methods, and render table and steps.'''
             out.clear()
             try:
                 if digits.value is None:
@@ -44,6 +47,7 @@ def rounding_tab() -> None:
                         ('Discarded digits', result.discarded_text or '(none)'),
                         ('Remainder (in units of the last kept place)', result.remainder),
                     ])
+                # Convert RoundingRow dataclasses to dicts keyed by COLUMNS field names.
                 ui.table(columns=COLUMNS, rows=[row.__dict__ for row in result.rows],
                          row_key='method').classes('w-full').props('flat bordered')
                 steps_card(result.steps)
