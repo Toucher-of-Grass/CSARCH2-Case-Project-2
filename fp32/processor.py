@@ -42,7 +42,11 @@ def short_fraction(value: Fraction, limit: int = 60) -> str:
 
 
 def check_bits(bits: int) -> int:
-    if not isinstance(bits, int) or not 0 <= bits <= 0xFFFFFFFF:
+    if (
+        isinstance(bits, bool)
+        or not isinstance(bits, int)
+        or not 0 <= bits <= 0xFFFFFFFF
+    ):
         raise ValueError('Bit pattern must be an integer in 0 … 0xFFFFFFFF.')
     return bits
 
@@ -181,12 +185,15 @@ class Parsed:
 
 
 _SPECIALS = {'inf': 'inf', 'infinity': 'inf', 'nan': 'qnan', 'qnan': 'qnan', 'snan': 'snan'}
-_NUMBER = re.compile(r'(\d+\.?\d*|\.\d+)(e[+-]?\d+)?')
+_NUMBER = re.compile(
+    r'(?:\d+(?:_\d+)*(?:\.(?:\d+(?:_\d+)*)?)?|\.\d+(?:_\d+)*)'
+    r'(?:e[+-]?\d+(?:_\d+)*)?'
+)
 
 
 def parse_value(text: str) -> Parsed:
     '''Parse a decimal string (plain or scientific) or inf/-inf/nan/snan.'''
-    raw = text.strip().lower().replace(' ', '').replace('_', '')
+    raw = text.strip().lower()
     if not raw:
         raise ValueError('Enter a value.')
     if len(raw) > 400:
@@ -196,16 +203,35 @@ def parse_value(text: str) -> Parsed:
     if body[0] in '+-':
         sign = 1 if body[0] == '-' else 0
         body = body[1:]
-    body = body.replace('infinity', 'inf')
     if body in _SPECIALS:
         return Parsed(_SPECIALS[body], sign)
     if not _NUMBER.fullmatch(body):
-        raise ValueError(f'"{text.strip()}" is not a valid number. Use e.g. 0.1, -3.5e10, inf, -inf, nan or snan.')
+        raise ValueError(
+            f'"{text.strip()}" is not a valid number. '
+            'Use e.g. 0.1, -3.5e10, inf, -inf, nan or snan.'
+        )
     try:
-        number = Decimal(body)
+        number = Decimal(body.replace('_', ''))
     except InvalidOperation:
         raise ValueError('Number is outside the supported range.') from None
+    if not number.is_finite():
+        return Parsed(
+            'finite',
+            sign,
+            Fraction(10) ** 1000,
+            'Magnitude is astronomically large; '
+            '10^1000 is used as a stand-in (same outcome: overflow).',
+        )
     if number == 0:
+        mantissa = body.split('e')[0]
+        if any(ch in '123456789' for ch in mantissa):
+            return Parsed(
+                'finite',
+                sign,
+                Fraction(1, 10 ** 1000),
+                'Magnitude is astronomically small; '
+                '10^−1000 is used as a stand-in (same outcome: underflow).',
+            )
         return Parsed('finite', sign, Fraction(0))
     note = ''
     if abs(number.adjusted()) > 1000:
