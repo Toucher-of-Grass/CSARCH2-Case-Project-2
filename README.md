@@ -2,8 +2,9 @@
 CSARCH2 Case Project #2, Machine 2: Binary 32-bit Floating-Point Machine
 
 ### Group 2 Members
-Jan Aviel Tacubao
-Evan Riley Calupig
+- Jan Aviel Tacubao
+- Evan Riley Calupig
+- Gabriel Jeremy Enciso
 
 ### Developer Set-up
 Set up environment by running this in cmd/terminal
