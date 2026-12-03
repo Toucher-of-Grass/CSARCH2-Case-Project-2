@@ -1,3 +1,7 @@
+'''NiceGUI application entry point for the Binary32 Floating-Point Machine.
+
+Reads HOST, PORT, APP_RELOAD, and APP_SHOW from the environment when started.
+'''
 import os
 
 from nicegui import ui
@@ -9,6 +13,7 @@ from views.arithmetic_tab import arithmetic_tab
 
 @ui.page('/') # location of base
 def index():
+    '''Render the root page header and three-tab IEEE 754 workspace.'''
     ui.page_title("CSARCH2 Case Study 2")
     with ui.header().classes('items-center'):
         ui.label("Binary32 Floating-Point Machine").classes('text-xl font-bold')
@@ -29,6 +34,7 @@ def index():
                 arithmetic_tab()
 
 # Run application, local host by default
+# Include '__mp_main__' so NiceGUI/Uvicorn multiprocessing reload workers boot properly.
 if __name__ in {'__main__', '__mp_main__'}:
     host = os.environ.get('HOST', '0.0.0.0')
     port = int(os.environ.get('PORT', '8080'))
