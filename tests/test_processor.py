@@ -10,6 +10,7 @@ from fractions import (
 )
 
 from fp32.processor import (
+    BIAS,
     INF_BITS,
     MAX_FINITE_BITS,
     MODES,
@@ -19,7 +20,9 @@ from fp32.processor import (
     check_bits,
     classify,
     convert,
+    describe,
     exact_decimal,
+    explain,
     finite_parts,
     format_binary,
     format_hex,
@@ -194,7 +197,6 @@ class TestParsing(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     parse_value(bad)
 
-
 class TestRoundingAndConvert(unittest.TestCase):
     def test_round_fraction_invalid_mode(self) -> None:
         with self.assertRaises(ValueError):
@@ -281,6 +283,183 @@ class TestRoundingAndConvert(unittest.TestCase):
         self.assertEqual(convert('snan', 'nearest').bits, SNAN_BITS)
         self.assertEqual(convert('nan', 'nearest').bits & QUIET_BIT, QUIET_BIT)
         self.assertEqual(convert('snan', 'nearest').bits & QUIET_BIT, 0)
+
+class TestProcessorEdgeCases(unittest.TestCase):
+    def test_overflow_exact_threshold_nearest(self) -> None:
+        overflow_tie = ((1 << 25) - 1) * pow2(103)
+        just_below_tie = overflow_tie - Fraction(1, 2)
+
+        self.assertEqual(round_fraction(0, overflow_tie, 'nearest')[0], INF_BITS)
+        self.assertEqual(round_fraction(0, just_below_tie, 'nearest')[0], MAX_FINITE_BITS)
+        self.assertEqual(round_fraction(1, overflow_tie, 'nearest')[0], 0xFF800000)
+        self.assertEqual(round_fraction(1, just_below_tie, 'nearest')[0], 0xFF7FFFFF)
+
+    def test_subnormal_boundaries_all_modes(self) -> None:
+        below_half = pow2(-150) - pow2(-170)
+        above_half = pow2(-150) + pow2(-170)
+        max_subnormal = ((1 << 23) - 1) * pow2(-149)
+        subnormal_below_normal_tie = max_subnormal + pow2(-150) - pow2(-170)
+        min_normal = pow2(-126)
+
+        cases = (
+            (
+                below_half,
+                {
+                    'nearest': 0x00000000,
+                    'chop': 0x00000000,
+                    'down': 0x00000000,
+                    'up': 0x00000001,
+                },
+            ),
+            (
+                above_half,
+                {
+                    'nearest': 0x00000001,
+                    'chop': 0x00000000,
+                    'down': 0x00000000,
+                    'up': 0x00000001,
+                },
+            ),
+            (
+                max_subnormal,
+                {
+                    'nearest': 0x007FFFFF,
+                    'chop': 0x007FFFFF,
+                    'down': 0x007FFFFF,
+                    'up': 0x007FFFFF,
+                },
+            ),
+            (
+                subnormal_below_normal_tie,
+                {
+                    'nearest': 0x007FFFFF,
+                    'chop': 0x007FFFFF,
+                    'down': 0x007FFFFF,
+                    'up': 0x00800000,
+                },
+            ),
+            (
+                min_normal,
+                {
+                    'nearest': 0x00800000,
+                    'chop': 0x00800000,
+                    'down': 0x00800000,
+                    'up': 0x00800000,
+                },
+            ),
+        )
+        for magnitude, expected_map in cases:
+            for mode in MODES:
+                with self.subTest(magnitude=magnitude, mode=mode):
+                    bits, _ = round_fraction(0, magnitude, mode)
+                    self.assertEqual(bits, expected_map[mode])
+
+    def test_exact_decimal_extremes(self) -> None:
+        min_sub_frac = to_fraction(0x00000001)
+        self.assertIsNotNone(min_sub_frac)
+        min_sub_dec = exact_decimal(min_sub_frac)
+        self.assertTrue(min_sub_dec.startswith('0.' + '0' * 44 + '1401298464324817'))
+        self.assertTrue(min_sub_dec.endswith('5'))
+        self.assertEqual(len(min_sub_dec.split('.')[1]), 149)
+        self.assertEqual(convert(min_sub_dec, 'nearest').bits, 0x00000001)
+
+        max_fin_frac = to_fraction(MAX_FINITE_BITS)
+        self.assertIsNotNone(max_fin_frac)
+        self.assertEqual(
+            exact_decimal(max_fin_frac),
+            '340282346638528859811704183484516925440',
+        )
+
+    def test_parse_value_boundaries(self) -> None:
+        length_400 = '1' + '0' * 399
+        parsed_400 = parse_value(length_400)
+        self.assertEqual(parsed_400.magnitude, Fraction(10) ** 399)
+        self.assertEqual(parsed_400.note, '')
+
+        with self.assertRaises(ValueError):
+            parse_value('1' + '0' * 400)
+
+        self.assertEqual(parse_value('1e1000').note, '')
+        self.assertNotEqual(parse_value('1e1001').note, '')
+        self.assertEqual(parse_value('1e-1000').note, '')
+        self.assertNotEqual(parse_value('1e-1001').note, '')
+
+        self.assertEqual(parse_value('000.000e10').magnitude, Fraction(0))
+        neg_zero_sci = parse_value('-0.0e-5')
+        self.assertEqual(neg_zero_sci.sign, 1)
+        self.assertEqual(neg_zero_sci.magnitude, Fraction(0))
+
+    def test_describe_and_explain_all_classes(self) -> None:
+        self.assertEqual(BIAS, 127)
+        cases = (
+            (0x3F800000, 'normal', '1', 'Class: normal.'),
+            (0x00000001, 'subnormal', None, 'Class: subnormal.'),
+            (0x00000000, 'zero', '+0', 'Class: +0.'),
+            (0x80000000, 'zero', '-0', 'Class: −0.'),
+            (INF_BITS, 'infinity', 'positive infinity', 'Class: positive infinity.'),
+            (0xFF800000, 'infinity', 'negative infinity', 'Class: negative infinity.'),
+            (QNAN_BITS, 'qNaN', 'NaN (quiet)', 'Class: quiet NaN.'),
+            (SNAN_BITS, 'sNaN', 'NaN (signaling)', 'Class: signaling NaN.'),
+        )
+        for bits, klass, dec, marker in cases:
+            with self.subTest(bits=hex(bits)):
+                info = describe(bits, explain(bits))
+                self.assertEqual(info.klass, klass)
+                if dec is not None:
+                    self.assertEqual(info.decimal, dec)
+                self.assertTrue(any(marker in line for line in info.steps))
+
+    def test_mode_monotonicity_invariant(self) -> None:
+        magnitudes = (
+            Fraction(1, 3),
+            Fraction(7, 10),
+            Fraction(1) + pow2(-24),
+            Fraction(1234567, 10000),
+            pow2(-149) + pow2(-152),
+        )
+        for sign in (0, 1):
+            for mag in magnitudes:
+                signed_val = -mag if sign else mag
+                with self.subTest(sign=sign, mag=mag):
+                    down_bits, _ = round_fraction(sign, mag, 'down')
+                    nearest_bits, _ = round_fraction(sign, mag, 'nearest')
+                    up_bits, _ = round_fraction(sign, mag, 'up')
+                    chop_bits, _ = round_fraction(sign, mag, 'chop')
+
+                    down_val = to_fraction(down_bits)
+                    nearest_val = to_fraction(nearest_bits)
+                    up_val = to_fraction(up_bits)
+                    chop_val = to_fraction(chop_bits)
+
+                    self.assertIsNotNone(down_val)
+                    self.assertIsNotNone(nearest_val)
+                    self.assertIsNotNone(up_val)
+                    self.assertIsNotNone(chop_val)
+                    self.assertLessEqual(down_val, nearest_val)
+                    self.assertLessEqual(nearest_val, up_val)
+                    self.assertLessEqual(abs(chop_val), abs(signed_val))
+
+class TestProcessorFaults(unittest.TestCase):
+    def test_extreme_positive_exponent_beyond_decimal_emax(self) -> None:
+        self.assertEqual(convert('1e1000000', 'nearest').bits, INF_BITS)
+        self.assertEqual(convert('1e1000000', 'chop').bits, MAX_FINITE_BITS)
+        self.assertEqual(convert('-1e1000000', 'up').bits, 0xFF7FFFFF)
+
+    def test_extreme_negative_exponent_beyond_decimal_emin_directed_rounding(self) -> None:
+        self.assertEqual(convert('1e-1000000', 'up').bits, 0x00000001)
+        self.assertEqual(convert('-1e-1000000', 'down').bits, 0x80000001)
+
+    def test_check_bits_rejects_booleans(self) -> None:
+        for flag in (False, True):
+            with self.subTest(flag=flag):
+                with self.assertRaises(ValueError):
+                    check_bits(flag)
+
+    def test_parse_value_rejects_internal_spaces_and_misplaced_underscores(self) -> None:
+        for malformed in ('1 e 2', '0 _ . _ 1', 'i n f'):
+            with self.subTest(malformed=malformed):
+                with self.assertRaises(ValueError):
+                    parse_value(malformed)
 
 if __name__ == '__main__':
     unittest.main()
