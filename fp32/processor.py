@@ -11,16 +11,20 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 
+# IEEE 754 binary32 layout: 1 sign bit | 8 exponent bits (bias 127) | 23 fraction bits.
 BIAS = 127
 SIGN_MASK = 0x80000000
 EXP_MASK = 0x7F800000
 FRAC_MASK = 0x007FFFFF
-QUIET_BIT = 0x00400000
+QUIET_BIT = 0x00400000  # Bit 22 distinguishes quiet NaN (1) from signaling NaN (0).
+
+# Canonical special bit patterns and finite magnitude ceiling.
 INF_BITS = 0x7F800000
 QNAN_BITS = 0x7FC00000
 SNAN_BITS = 0x7F800001
 MAX_FINITE_BITS = 0x7F7FFFFF
 
+# Supported IEEE 754 rounding modes and UI display labels.
 MODES = ('nearest', 'chop', 'up', 'down')
 MODE_LABELS = {
     'nearest': 'Round to nearest (ties to even)',
@@ -37,11 +41,13 @@ def pow2(k: int) -> Fraction:
 
 
 def short_fraction(value: Fraction, limit: int = 60) -> str:
+    '''Format a Fraction as text, truncating overly long values with an ellipsis.'''
     text = str(value.numerator) if value.denominator == 1 else f'{value.numerator}/{value.denominator}'
     return text if len(text) <= limit else text[:limit - 1] + '…'
 
 
 def check_bits(bits: int) -> int:
+    '''Validate that bits is an unsigned 32-bit integer (explicitly rejecting bool).'''
     if (
         isinstance(bits, bool)
         or not isinstance(bits, int)
@@ -58,10 +64,12 @@ def unpack(bits: int) -> tuple[int, int, int]:
 
 
 def pack(sign: int, exponent: int, fraction: int) -> int:
+    '''Assemble sign, 8-bit biased exponent, and 23-bit fraction into a 32-bit pattern.'''
     return (sign << 31) | (exponent << 23) | fraction
 
 
 def classify(bits: int) -> str:
+    '''Classify a 32-bit pattern as zero, subnormal, normal, infinity, qNaN, or sNaN.'''
     sign, exponent, fraction = unpack(bits)
     if exponent == 255:
         if fraction == 0:
@@ -104,17 +112,20 @@ def exact_decimal(value: Fraction) -> str:
 
 
 def format_binary(bits: int) -> str:
+    '''Format a 32-bit pattern as spaced binary: "S EEEEEEEE FFFFFFFFFFFFFFFFFFFFFFF".'''
     sign, exponent, fraction = unpack(bits)
     return f'{sign:b} {exponent:08b} {fraction:023b}'
 
 
 def format_hex(bits: int) -> str:
+    '''Format a 32-bit pattern as an uppercase 8-digit 0x-prefixed hexadecimal string.'''
     return f'0x{check_bits(bits):08X}'
 
 
 # ------------------------------------------------------------ result type
 @dataclass
 class Binary32:
+    '''Decoded binary32 value with fields, class, formatted outputs, and step trace.'''
     bits: int
     sign: int
     exponent: int
@@ -127,6 +138,7 @@ class Binary32:
 
 
 def describe(bits: int, steps: list[str] | None = None) -> Binary32:
+    '''Build a Binary32 summary record from a 32-bit integer and optional step trace.'''
     sign, exponent, fraction = unpack(bits)
     klass = classify(bits)
     if klass == 'infinity':
@@ -178,6 +190,7 @@ def explain(bits: int) -> list[str]:
 # ----------------------------------------------------------------- parsing
 @dataclass
 class Parsed:
+    '''Parsed user input holding kind, sign bit, exact magnitude, and overflow/underflow note.'''
     kind: str                 # 'finite', 'inf', 'qnan', 'snan'
     sign: int
     magnitude: Fraction | None = None
@@ -214,6 +227,7 @@ def parse_value(text: str) -> Parsed:
         number = Decimal(body.replace('_', ''))
     except InvalidOperation:
         raise ValueError('Number is outside the supported range.') from None
+    # Decimal overflows to non-finite beyond its context Emax; substitute an overflow stand-in.
     if not number.is_finite():
         return Parsed(
             'finite',
@@ -222,6 +236,7 @@ def parse_value(text: str) -> Parsed:
             'Magnitude is astronomically large; '
             '10^1000 is used as a stand-in (same outcome: overflow).',
         )
+    # Decimal underflows to 0 below Emin even with nonzero mantissa; keep directed-rounding nonzero.
     if number == 0:
         mantissa = body.split('e')[0]
         if any(ch in '123456789' for ch in mantissa):
@@ -267,6 +282,7 @@ def round_fraction(sign: int, magnitude: Fraction, mode: str = 'nearest') -> tup
         e2 += 1
     steps.append(f'Normalize: |x| = 1.xxx… × 2^{e2} (binary scientific notation).')
 
+    # Subnormals share fixed exponent -126 and 23 fraction bits -> LSB weight is 2^(-149).
     if e2 < -126:
         q = -149
         steps.append(f'Exponent {e2} is below −126, so the result lies in the subnormal range; '
@@ -283,6 +299,7 @@ def round_fraction(sign: int, magnitude: Fraction, mode: str = 'nearest') -> tup
                  f'(binary {kept:b}), remainder {short_fraction(rem)}.')
 
     # 3. guard / round / sticky of the discarded part
+    # Double remainder successively to inspect the first two discarded bits and any trailing bits.
     if rem == 0:
         steps.append('Nothing is discarded: the value is exactly representable, so no rounding occurs.')
     else:
@@ -319,6 +336,7 @@ def round_fraction(sign: int, magnitude: Fraction, mode: str = 'nearest') -> tup
         elif rem < half:
             steps.append('Round to nearest: remainder < 1/2 -> round the magnitude down.')
         else:
+            # Break exact half-way ties toward the even least significant bit.
             increment = kept & 1 == 1
             steps.append('Round to nearest: exact tie (remainder = 1/2) -> choose the even significand; '
                          + ('the kept value is odd, so increment.' if increment
@@ -338,6 +356,7 @@ def round_fraction(sign: int, magnitude: Fraction, mode: str = 'nearest') -> tup
         steps.append(f'Subnormal result: exponent field = 00000000, fraction = {significand:023b}.')
         return pack(sign, 0, significand), steps
 
+    # Effective exponent is q + 23; adding BIAS (127) yields q + 150.
     biased = q + 150
     if biased >= 255:
         to_infinity = (mode == 'nearest' or (mode == 'up' and sign == 0) or (mode == 'down' and sign == 1))
