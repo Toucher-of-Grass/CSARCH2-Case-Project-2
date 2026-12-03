@@ -39,7 +39,8 @@ def parse_operand(text: str, label: str) -> Binary32:
             steps = [f'Hex input {raw} is used directly as the 32-bit pattern.']
             return describe(bits, steps + explain(bits))
         converted = convert(raw, 'nearest')
-        converted.steps.insert(1, 'Decimal operands are converted with round-to-nearest-even.')
+        if converted.klass not in ('infinity', 'qNaN', 'sNaN'):
+            converted.steps.insert(1, 'Decimal operands are converted with round-to-nearest-even.')
         return converted
     except ValueError as exc:
         raise ValueError(f'Operand {label}: {exc}') from None
@@ -65,6 +66,8 @@ def _bin(value: int, width: int = 0) -> str:
 
 # --------------------------------------------------------------------- add
 def add_bits(a: int, b: int, mode: str) -> tuple[int, list[str]]:
+    if mode not in MODES:
+        raise ValueError(f'Unknown rounding mode: {mode}')
     steps: list[str] = []
     nan = _nan_rule(a, b)
     if nan:
@@ -124,6 +127,8 @@ def add_bits(a: int, b: int, mode: str) -> tuple[int, list[str]]:
 
 # ---------------------------------------------------------------- multiply
 def mul_bits(a: int, b: int, mode: str) -> tuple[int, list[str]]:
+    if mode not in MODES:
+        raise ValueError(f'Unknown rounding mode: {mode}')
     steps: list[str] = []
     nan = _nan_rule(a, b)
     if nan:
