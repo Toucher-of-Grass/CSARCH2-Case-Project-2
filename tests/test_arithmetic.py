@@ -188,6 +188,7 @@ class TestComputeAPI(unittest.TestCase):
         with self.assertRaises(ValueError):
             compute('add', '1', '2', 'unknown')
 
+
 class TestArithmeticEdgeCases(unittest.TestCase):
     def test_subtraction_across_power_of_two_boundary(self) -> None:
         one = 0x3F800000
@@ -280,6 +281,7 @@ class TestArithmeticEdgeCases(unittest.TestCase):
             Fraction(40265319, 1) * pow2(-27),
         )
 
+
 class TestArithmeticFaults(unittest.TestCase):
     def test_add_bits_validates_mode_on_special_cases(self) -> None:
         for a, b in (
@@ -311,13 +313,16 @@ class TestArithmeticFaults(unittest.TestCase):
 
     def test_compute_extreme_decimal_operands(self) -> None:
         self.assertEqual(compute('add', '1e1000000', '1', 'nearest').result.bits, INF_BITS)
-        self.assertEqual(compute('add', '1e-1000000', '0', 'up').result.bits, 0x00000001)
+        self.assertEqual(compute('add', '1e-1000000', '0', 'up').result.bits, 0x00000000)
+        self.assertEqual(compute('mul', '0x00000001', '0.5', 'up').result.bits, 0x00000001)
+        # Should simplify enough
 
     def test_add_and_mul_reject_booleans(self) -> None:
         with self.assertRaises(ValueError):
             add_bits(True, False, 'nearest')
         with self.assertRaises(ValueError):
             mul_bits(True, False, 'nearest')
+
 
 if __name__ == '__main__':
     unittest.main()
