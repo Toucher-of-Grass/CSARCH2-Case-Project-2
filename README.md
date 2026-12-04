@@ -26,7 +26,7 @@
 | Deliverable | Location | Status |
 | :--- | :--- | :--- |
 | **Live web application** | [https://binary32-machine.onrender.com/](https://binary32-machine.onrender.com/) | ![Ready](https://img.shields.io/badge/Status-Ready-success?style=flat-square) |
-| **Video walkthrough (5 to 8 minutes)** | [[YOUTUBE_URL_HERE](https://youtu.be/HJLugz74UyQ)](https://youtu.be/HJLugz74UyQ) | ![Ready](https://img.shields.io/badge/Status-Ready-success?style=flat-square) |
+| **Video walkthrough (5 to 8 minutes)** | (https://youtu.be/HJLugz74UyQ)](https://youtu.be/HJLugz74UyQ) | ![Ready](https://img.shields.io/badge/Status-Ready-success?style=flat-square) |
 | **Technical analysis write-up** | [docs/ANALYSIS.md](docs/ANALYSIS.md) | ![Ready](https://img.shields.io/badge/Status-Ready-success?style=flat-square) |
 | **Test screenshots** | [docs/screenshots/](docs/screenshots/) | ![Ready](https://img.shields.io/badge/Status-Ready-success?style=flat-square) |
 | **Deployment guide** | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | ![Ready](https://img.shields.io/badge/Status-Ready-success?style=flat-square) |
