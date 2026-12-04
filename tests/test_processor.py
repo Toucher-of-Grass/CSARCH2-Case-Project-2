@@ -1,3 +1,4 @@
+'''Unit, edge-case, and fault tests for IEEE 754 binary32 encoding and decoding.'''
 from __future__ import (
     annotations,
 )
@@ -36,9 +37,12 @@ from fp32.processor import (
 )
 
 def bits_to_float64(bits: int) -> float:
+    '''Decode a 32-bit pattern via struct as an independent IEEE 754 oracle.'''
     return struct.unpack('>f', bits.to_bytes(4, 'big'))[0]
 
 class TestBitHelpers(unittest.TestCase):
+    '''Verify power-of-two, fraction formatting, validation, and bit-packing helpers.'''
+
     def test_pow2(self) -> None:
         self.assertEqual(pow2(0), Fraction(1))
         self.assertEqual(pow2(4), Fraction(16))
@@ -82,6 +86,8 @@ class TestBitHelpers(unittest.TestCase):
         self.assertEqual(format_hex(0x0000000A), '0x0000000A')
 
 class TestClassificationAndDecoding(unittest.TestCase):
+    '''Verify pattern classification, exact decoding, and round-trip parity with struct.'''
+
     def test_classify_all_classes(self) -> None:
         cases = (
             (0x00000000, 'zero'),
@@ -148,6 +154,8 @@ class TestClassificationAndDecoding(unittest.TestCase):
                 self.assertEqual(convert(dec, 'nearest').bits, bits)
 
 class TestParsing(unittest.TestCase):
+    '''Verify valid, special, stand-in, and malformed input parsing.'''
+
     def test_parse_valid_numbers(self) -> None:
         parsed = parse_value('  +1_000.25 ')
         self.assertEqual(parsed.kind, 'finite')
@@ -198,6 +206,8 @@ class TestParsing(unittest.TestCase):
                     parse_value(bad)
 
 class TestRoundingAndConvert(unittest.TestCase):
+    '''Verify ties-to-even, directed rounding modes, carries, subnormals, and overflow.'''
+
     def test_round_fraction_invalid_mode(self) -> None:
         with self.assertRaises(ValueError):
             round_fraction(0, Fraction(1), 'away')
@@ -285,7 +295,10 @@ class TestRoundingAndConvert(unittest.TestCase):
         self.assertEqual(convert('snan', 'nearest').bits & QUIET_BIT, 0)
 
 class TestProcessorEdgeCases(unittest.TestCase):
+    '''Verify overflow thresholds, subnormal boundaries, extremes, and monotonicity.'''
+
     def test_overflow_exact_threshold_nearest(self) -> None:
+        # Halfway threshold between MAX_FINITE (2^128 - 2^104) and 2^128.
         overflow_tie = ((1 << 25) - 1) * pow2(103)
         just_below_tie = overflow_tie - Fraction(1, 2)
 
@@ -440,6 +453,8 @@ class TestProcessorEdgeCases(unittest.TestCase):
                     self.assertLessEqual(abs(chop_val), abs(signed_val))
 
 class TestProcessorFaults(unittest.TestCase):
+    '''Verify extreme Decimal bounds, bool rejection, and malformed input faults.'''
+
     def test_extreme_positive_exponent_beyond_decimal_emax(self) -> None:
         self.assertEqual(convert('1e1000000', 'nearest').bits, INF_BITS)
         self.assertEqual(convert('1e1000000', 'chop').bits, MAX_FINITE_BITS)

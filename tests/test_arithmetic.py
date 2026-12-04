@@ -1,3 +1,4 @@
+'''Unit, edge-case, and fault tests for binary32 addition and multiplication.'''
 from __future__ import (
     annotations,
 )
@@ -29,12 +30,16 @@ from fp32.processor import (
 )
 
 def bits_to_float64(bits: int) -> float:
+    '''Decode a 32-bit pattern via struct as an independent IEEE 754 oracle.'''
     return struct.unpack('>f', bits.to_bytes(4, 'big'))[0]
 
 def float64_to_bits(value: float) -> int:
+    '''Encode a Python float into binary32 bits via struct for oracle comparison.'''
     return int.from_bytes(struct.pack('>f', value), 'big')
 
 class TestParseOperand(unittest.TestCase):
+    '''Verify hex and decimal operand parsing and error label attribution.'''
+
     def test_hex_and_decimal_operands(self) -> None:
         hex_upper = parse_operand('0x3F800000', 'A')
         hex_lower = parse_operand('0x3f800000', 'B')
@@ -56,6 +61,8 @@ class TestParseOperand(unittest.TestCase):
                 self.assertIn('Operand A:', str(ctx.exception))
 
 class TestAddition(unittest.TestCase):
+    '''Verify NaN, infinity, signed zero, alignment, subnormal, and overflow addition.'''
+
     def test_nan_propagation_and_quieting(self) -> None:
         one = 0x3F800000
         custom_snan = 0x7F800005
@@ -114,6 +121,8 @@ class TestAddition(unittest.TestCase):
         self.assertEqual(add_bits(MAX_FINITE_BITS, MAX_FINITE_BITS, 'down')[0], MAX_FINITE_BITS)
 
 class TestMultiplication(unittest.TestCase):
+    '''Verify NaN, infinity, zero, struct oracle parity, subnormals, and overflow.'''
+
     def test_nan_and_infinity_rules(self) -> None:
         pos_zero = 0x00000000
         neg_zero = 0x80000000
@@ -169,6 +178,8 @@ class TestMultiplication(unittest.TestCase):
         self.assertEqual(mul_bits(two_pow_127, two, 'down')[0], MAX_FINITE_BITS)
 
 class TestComputeAPI(unittest.TestCase):
+    '''Verify high-level compute() results, trace sections, and argument validation.'''
+
     def test_compute_add_and_mul(self) -> None:
         add_res = compute('add', '0.1', '0.2', 'nearest')
         self.assertEqual(add_res.op, 'add')
@@ -190,6 +201,8 @@ class TestComputeAPI(unittest.TestCase):
 
 
 class TestArithmeticEdgeCases(unittest.TestCase):
+    '''Verify cancellation, Sterbenz subtraction, commutativity, and subnormal ties.'''
+
     def test_subtraction_across_power_of_two_boundary(self) -> None:
         one = 0x3F800000
         neg_pow_m25 = 0xB3000000
@@ -283,6 +296,8 @@ class TestArithmeticEdgeCases(unittest.TestCase):
 
 
 class TestArithmeticFaults(unittest.TestCase):
+    '''Verify mode checks on special cases, extreme operands, and bool rejection.'''
+
     def test_add_bits_validates_mode_on_special_cases(self) -> None:
         for a, b in (
             (QNAN_BITS, 0x00000000),
@@ -313,9 +328,10 @@ class TestArithmeticFaults(unittest.TestCase):
 
     def test_compute_extreme_decimal_operands(self) -> None:
         self.assertEqual(compute('add', '1e1000000', '1', 'nearest').result.bits, INF_BITS)
+        # 1e-1000000 underflows to +0 during round-to-nearest-even operand pre-conversion.
         self.assertEqual(compute('add', '1e-1000000', '0', 'up').result.bits, 0x00000000)
+        # Subnormal min * 0.5 rounds up to min subnormal when directed toward +inf.
         self.assertEqual(compute('mul', '0x00000001', '0.5', 'up').result.bits, 0x00000001)
-        # Should simplify enough
 
     def test_add_and_mul_reject_booleans(self) -> None:
         with self.assertRaises(ValueError):

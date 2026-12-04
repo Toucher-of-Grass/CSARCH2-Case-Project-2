@@ -1,3 +1,4 @@
+'''Unit, edge-case, and fault tests for base-2 and base-10 positional rounding.'''
 from __future__ import (
     annotations,
 )
@@ -19,6 +20,8 @@ from fp32.rounding import (
 )
 
 class TestFormatScaled(unittest.TestCase):
+    '''Verify decimal and binary fixed-point string formatting.'''
+
     def test_decimal_formatting(self) -> None:
         self.assertEqual(format_scaled(123, 2, 10), '1.23')
         self.assertEqual(format_scaled(5, 3, 10), '0.005')
@@ -32,8 +35,11 @@ class TestFormatScaled(unittest.TestCase):
         self.assertEqual(format_scaled(0b101, 0, 2), '101')
 
 class TestRoundNumber(unittest.TestCase):
-    def _row_map(self, text: str, base: int, n: int) -> dict[str, str]:  # Got this from
-        result = round_number(text, base, n)                             # Stack Overflow
+    '''Verify all four rounding modes, input validation, and Decimal.quantize oracle parity.'''
+
+    def _row_map(self, text: str, base: int, n: int) -> dict[str, str]:
+        '''Run round_number and index formatted results by rounding method label.'''
+        result = round_number(text, base, n)
         return {row.method: row.result for row in result.rows}
 
     def test_exact_value(self) -> None:
@@ -167,7 +173,10 @@ class TestRoundNumber(unittest.TestCase):
 
 
 class TestRoundingEdgeCases(unittest.TestCase):
+    '''Verify multi-place carries, negative binary ties, zero inputs, and length limits.'''
+
     def _row_map(self, text: str, base: int, n: int) -> dict[str, str]:
+        '''Run round_number and index formatted results by rounding method label.'''
         result = round_number(text, base, n)
         return {row.method: row.result for row in result.rows}
 
@@ -254,6 +263,8 @@ class TestRoundingEdgeCases(unittest.TestCase):
 
 
 class TestRoundingFaults(unittest.TestCase):
+    '''Verify remainder magnitudes, -0 sign preservation, bool rejection, and leading zeros.'''
+
     def test_negative_remainder_matches_discarded_magnitude(self) -> None:
         dec_neg = round_number('-0.12', 10, 1)
         self.assertEqual(dec_neg.remainder, '1/5')
