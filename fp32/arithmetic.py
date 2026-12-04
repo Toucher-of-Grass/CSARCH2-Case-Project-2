@@ -18,6 +18,7 @@ OPERATIONS = {'add': ('Addition', '+'), 'mul': ('Multiplication', '×')}
 
 @dataclass
 class ArithResult:
+    '''Decoded operands, rounded binary32 result, and full trace for an arithmetic call.'''
     op: str
     mode: str
     a: Binary32
@@ -48,6 +49,7 @@ def parse_operand(text: str, label: str) -> Binary32:
 
 # ----------------------------------------------------------- special cases
 def _nan_rule(a: int, b: int) -> tuple[int, str] | None:
+    '''Apply IEEE 754 NaN rules: quiet any sNaN first, otherwise propagate qNaN.'''
     ka, kb = classify(a), classify(b)
     if ka == 'sNaN':
         return a | QUIET_BIT, 'Operand A is a signaling NaN -> invalid operation; the result is a quiet NaN.'
@@ -61,11 +63,13 @@ def _nan_rule(a: int, b: int) -> tuple[int, str] | None:
 
 
 def _bin(value: int, width: int = 0) -> str:
+    '''Format an integer in binary, zero-padded on the left to at least width bits.'''
     return format(value, 'b').zfill(width)
 
 
 # --------------------------------------------------------------------- add
 def add_bits(a: int, b: int, mode: str) -> tuple[int, list[str]]:
+    '''Add two 32-bit IEEE 754 binary32 patterns and round under mode.'''
     if mode not in MODES:
         raise ValueError(f'Unknown rounding mode: {mode}')
     steps: list[str] = []
@@ -78,6 +82,7 @@ def add_bits(a: int, b: int, mode: str) -> tuple[int, list[str]]:
     sa, sb = unpack(a)[0], unpack(b)[0]
     if ka == 'infinity' or kb == 'infinity':
         if ka == 'infinity' and kb == 'infinity':
+            # Opposite-signed infinities are invalid in addition and produce canonical qNaN.
             if sa != sb:
                 steps.append('infinity + (negative infinity) is an invalid operation -> quiet NaN.')
                 return QNAN_BITS, steps
@@ -93,6 +98,7 @@ def add_bits(a: int, b: int, mode: str) -> tuple[int, list[str]]:
     steps.append(f'Operand B: sign {sb}, effective exponent {qb + 23}, '
                  f'24-bit significand {_bin(sigb, 24)}.')
 
+    # Opposite-sign zeros yield +0 in every mode except round-down (toward -inf).
     if siga == 0 and sigb == 0:
         sign = sa if sa == sb else (1 if mode == 'down' else 0)
         steps.append('Both operands are zero -> ' + (
@@ -100,6 +106,7 @@ def add_bits(a: int, b: int, mode: str) -> tuple[int, list[str]]:
             'opposite signs give +0 (−0 under round-down).'))
         return pack(sign, 0, 0), steps
 
+    # Align to the smaller exponent q by left-shifting so no lower bits are dropped.
     q = min(qa, qb)
     shifted_a, shifted_b = siga << (qa - q), sigb << (qb - q)
     steps.append(f'Exponent difference = {abs(qa - qb)}: the operand with the smaller exponent is shifted '
@@ -111,6 +118,7 @@ def add_bits(a: int, b: int, mode: str) -> tuple[int, list[str]]:
     total = (-shifted_a if sa else shifted_a) + (-shifted_b if sb else shifted_b)
     steps.append('Same signs -> add the significands.' if sa == sb else
                  'Different signs -> subtract the smaller magnitude from the larger; the sign of the larger wins.')
+    # IEEE 754 exact cancellation yields +0 in all modes except round-down.
     if total == 0:
         sign = 1 if mode == 'down' else 0
         steps.append(f'The operands cancel exactly -> {"−0" if sign else "+0"} '
@@ -127,6 +135,7 @@ def add_bits(a: int, b: int, mode: str) -> tuple[int, list[str]]:
 
 # ---------------------------------------------------------------- multiply
 def mul_bits(a: int, b: int, mode: str) -> tuple[int, list[str]]:
+    '''Multiply two 32-bit IEEE 754 binary32 patterns and round under mode.'''
     if mode not in MODES:
         raise ValueError(f'Unknown rounding mode: {mode}')
     steps: list[str] = []
@@ -138,7 +147,7 @@ def mul_bits(a: int, b: int, mode: str) -> tuple[int, list[str]]:
     ka, kb = classify(a), classify(b)
     sa, ea, _ = unpack(a)
     sb, eb, _ = unpack(b)
-    sign = sa ^ sb
+    sign = sa ^ sb  # Product sign follows XOR even for zeros and infinities.
     steps.append(f'XOR the signs: {sa} ⊕ {sb} = {sign}.')
 
     if ka == 'infinity' or kb == 'infinity':
@@ -155,6 +164,7 @@ def mul_bits(a: int, b: int, mode: str) -> tuple[int, list[str]]:
         steps.append(f'One operand is zero -> result is {"−" if sign else "+"}0 (sign by the XOR rule).')
         return pack(sign, 0, 0), steps
 
+    # Subnormals have exponent field 0 but effective biased exponent 1 (unbiased -126).
     biased_a, biased_b = max(ea, 1), max(eb, 1)
     steps.append(f'Biased exponents (subnormals use 1): {biased_a} and {biased_b}.')
     steps.append(f'Add exponents and subtract the bias: {biased_a} + {biased_b} − 127 = '
@@ -166,6 +176,7 @@ def mul_bits(a: int, b: int, mode: str) -> tuple[int, list[str]]:
     steps.append(f'Normalize: leading 1 is at position {product.bit_length() - 1}, '
                  f'so the unrounded result is 1.xxx × 2^{top}.')
     steps.append(f'Round ({MODE_LABELS[mode]}):')
+    # Round the exact rational product directly so subnormal scaling stays exact.
     bits, rounding_steps = round_fraction(sign, Fraction(product) * pow2(qa + qb), mode)
     return bits, steps + ['  ' + s for s in rounding_steps]
 

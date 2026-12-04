@@ -11,8 +11,9 @@ from fractions import Fraction
 
 from fp32.processor import short_fraction
 
-MAX_DIGITS = 200
+MAX_DIGITS = 200  # Upper bound on fractional digits/bits kept after the radix point.
 
+# Capture groups: (1) optional sign, (2) integer digits, (3) fractional digits.
 _PATTERNS = {
     10: re.compile(r'([+-]?)(\d*)(?:\.(\d*))?'),
     2: re.compile(r'([+-]?)([01]*)(?:\.([01]*))?'),
@@ -21,6 +22,7 @@ _PATTERNS = {
 
 @dataclass
 class RoundingRow:
+    '''Single method row in the rounding comparison table.'''
     method: str
     result: str
     rule: str
@@ -28,6 +30,7 @@ class RoundingRow:
 
 @dataclass
 class RoundingResult:
+    '''Complete rounding output, input split metadata, comparison rows, and trace steps.'''
     base: int
     n: int
     shown_input: str          # input with a bar between kept and discarded digits
@@ -40,18 +43,22 @@ class RoundingResult:
 
 # Format the integer k as k / base^n with exactly n digits after the point
 def format_scaled(k: int, n: int, base: int, negative: bool = False) -> str:
+    '''Format scaled integer k as k / base^n with n fractional places, preserving -0.'''
     digits = str(abs(k)) if base == 10 else format(abs(k), 'b')
     if n > 0:
         digits = digits.zfill(n + 1)
         text = f'{digits[:-n]}.{digits[-n:]}'
     else:
         text = digits
+    # Preserve minus sign when a negative input rounds toward zero to 0.
     is_negative = k < 0 or (k == 0 and negative)
     return ('-' if is_negative else '') + text
 
 
 # Round a positional number to n digits after the point using four method
 def round_number(text: str, base: int, n: int) -> RoundingResult:
+    '''Round a decimal or binary string to n fractional places under four IEEE methods.'''
+    # Reject bool explicitly because bool is a subclass of int in Python.
     if isinstance(base, bool) or base not in (2, 10):
         raise ValueError('Base must be 10 (decimal) or 2 (binary).')
     if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n <= MAX_DIGITS:
@@ -75,6 +82,7 @@ def round_number(text: str, base: int, n: int) -> RoundingResult:
     if negative:
         value = -value
 
+    # Scale by base^n so chop, round-up, and round-down map to exact integer trunc/ceil/floor.
     scaled = value * base ** n
     floor_k = math.floor(scaled)
     ceil_k = math.ceil(scaled)
@@ -91,6 +99,7 @@ def round_number(text: str, base: int, n: int) -> RoundingResult:
         nearest_k = trunc_k
         why = f'remainder {short_fraction(rem)} < 1/2 -> keep the truncated value'
     else:
+        # On exact 1/2 ties, pick whichever neighbor has an even final digit.
         nearest_k = trunc_k if trunc_k % 2 == 0 else away_k
         why = 'exact tie (remainder = 1/2) -> choose the neighbour whose last digit is even'
 
