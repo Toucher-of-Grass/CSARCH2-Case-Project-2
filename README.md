@@ -17,6 +17,7 @@
 - **Jan Aviel Tacubao**
 - **Evan Riley Calupig**
 - **Gabriel Jeremy Enciso**
+- **Kyle Adrian Bibon**
 
 ---
 
